@@ -42,6 +42,24 @@ interface Props {
   options?: GameOptions;
   /** Si es true, las fichas aparecen con stagger (animación de reparto). */
   dealing?: boolean;
+  /** Casillas del camino recorrido en la jugada que se está animando (origen
+   * + cada aterrizaje), para dejar un rastro visible mientras dura un
+   * multi-salto — así el camino queda marcado aunque el salto sea rápido. */
+  trail?: Position[];
+  /** Casillas de fichas recién comidas durante la animación en curso; cada
+   * una muestra un destello que se apaga solo. */
+  captureFlashes?: Position[];
+  /** Ficha atacante en pleno multi-salto: se dibuja como overlay flotante
+   * que se desliza de casilla en casilla (en vez de teletransportarse recién
+   * al final), mientras la pieza real de `board` en su casilla de origen se
+   * oculta para no duplicarla. */
+  travelingPiece?: { square: Square; row: number; col: number } | null;
+  /** Casilla donde el overlay `travelingPiece` recién terminó de aterrizar:
+   * la ficha "real" de esa casilla (ya presente en `board`) se dibuja sin su
+   * animación de entrada (pop-in), porque el overlay que se está desvaneciendo
+   * ahí mismo ya venía mostrando la ficha — sin esto, se ve como que la ficha
+   * desaparece y vuelve a aparecer de la nada en el mismo lugar. */
+  justLandedSquare?: Position | null;
 }
 
 const LETTERS = "ABCDEFGHIJKL";
@@ -56,6 +74,10 @@ export function Board({
   awaitingAi,
   options,
   dealing,
+  trail,
+  captureFlashes,
+  travelingPiece,
+  justLandedSquare,
 }: Props) {
   const size = boardSize(board);
   // Cuando el jugador es "black" se voltea el tablero para que sus fichas
@@ -63,6 +85,15 @@ export function Board({
   const flipped = playerColor === "black";
   const [selected, setSelected] = useState<Position | null>(null);
   const [dealtCount, setDealtCount] = useState(0);
+
+  const trailSet = useMemo(
+    () => new Set((trail ?? []).map((p) => `${p.row}:${p.col}`)),
+    [trail],
+  );
+  const captureFlashSet = useMemo(
+    () => new Set((captureFlashes ?? []).map((p) => `${p.row}:${p.col}`)),
+    [captureFlashes],
+  );
 
   // Lista ordenada de las celdas oscuras que tendrán pieza al iniciar.
   const dealOrder = useMemo(() => {
@@ -220,16 +251,28 @@ export function Board({
                   const dest = destinations.get(key({ row, col }));
                   const isCap = !!dest && dest.captures.length > 0;
                   const isDest = !!dest && !isCap;
+                  const posKey = `${row}:${col}`;
+                  const isTrail = trailSet.has(posKey);
+                  const isCaptureFlash = captureFlashSet.has(posKey);
 
                   const classNames = ["square"];
                   classNames.push(dark ? "dark" : "light");
                   if (isSelected) classNames.push("selected");
                   if (showMoves && isDest) classNames.push("dest");
                   if (showMoves && isCap) classNames.push("cap");
+                  if (isTrail) classNames.push("trail");
 
                   const showPiece =
                     piece !== "." &&
-                    (!dealing || dealtSet?.has(`${row}:${col}`));
+                    (!dealing || dealtSet?.has(`${row}:${col}`)) &&
+                    // La ficha recién comida desaparece en el mismo instante
+                    // que suena la mordida, en vez de quedarse dibujada
+                    // hasta que se aplica el snapshot final del salto.
+                    !isCaptureFlash &&
+                    // La casilla de origen del multi-salto se oculta mientras
+                    // dura: la ficha real ahí se reemplaza por el overlay
+                    // `travelingPiece`, que sí se desliza casilla a casilla.
+                    !(trail && trail.length > 0 && trail[0]!.row === row && trail[0]!.col === col);
 
                   return (
                     <div
@@ -243,15 +286,42 @@ export function Board({
                             key={`p-${rowIdx}-${colIdx}-${piece}`}
                             square={piece}
                             skin={skin}
+                            skipEnter={
+                              !!justLandedSquare &&
+                              justLandedSquare.row === row &&
+                              justLandedSquare.col === col
+                            }
                           />
                         )}
                       </AnimatePresence>
                       {showMoves && isDest && <span className="dest-dot" />}
                       {showMoves && isCap && <span className="cap-dot" />}
+                      {isCaptureFlash && (
+                        <motion.span
+                          key={`flash-${rowIdx}-${colIdx}`}
+                          className="capture-flash"
+                          initial={{ opacity: 1, scale: 0.5 }}
+                          animate={{ opacity: 0, scale: 1.7 }}
+                          transition={{ duration: 0.3, ease: "easeOut" }}
+                        />
+                      )}
                     </div>
                   );
                 }),
               )}
+              <AnimatePresence>
+                {travelingPiece && (
+                  <TravelingPieceOverlay
+                    key="traveling-piece"
+                    square={travelingPiece.square}
+                    row={travelingPiece.row}
+                    col={travelingPiece.col}
+                    size={size}
+                    flipped={flipped}
+                    skin={skin}
+                  />
+                )}
+              </AnimatePresence>
             </div>
 
             {/* Números derecha (invertidos para efecto 3D) */}
@@ -279,7 +349,17 @@ export function Board({
     );
   }
 
-function PieceDot({ square, skin }: { square: Square; skin: SkinDef }) {
+function PieceDot({
+  square,
+  skin,
+  skipEnter,
+}: {
+  square: Square;
+  skin: SkinDef;
+  /** No animar el pop-in: la ficha ya estaba visible ahí mismo un instante
+   * antes, vía el overlay `travelingPiece` que se está desvaneciendo. */
+  skipEnter?: boolean;
+}) {
   const color = getColor(square);
   if (!color) return null;
   const king = isKing(square);
@@ -297,9 +377,16 @@ function PieceDot({ square, skin }: { square: Square; skin: SkinDef }) {
   return (
     <motion.div
       layout
-      initial={{ scale: 0, opacity: 0, y: -40 }}
+      initial={skipEnter ? false : { scale: 0, opacity: 0, y: -40 }}
       animate={{ scale: 1, opacity: 1, y: 0 }}
-      exit={{ scale: 0, opacity: 0 }}
+      exit={{
+        scale: 0,
+        opacity: 0,
+        // Salida rápida y lineal en vez del spring compartido: una ficha
+        // recién comida tiene que desaparecer casi al toque del sonido de
+        // la mordida, no con el settle lento (~350-450ms) de un spring.
+        transition: { duration: 0.12, ease: "easeIn" },
+      }}
       transition={{ type: "spring", stiffness: 360, damping: 22 }}
       className={`piece ${king ? "king" : ""}`}
       style={
@@ -310,6 +397,81 @@ function PieceDot({ square, skin }: { square: Square; skin: SkinDef }) {
       }
     >
       {king && <Crown size="40%" color={skin.palette.kingMark} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)" }} />}
+    </motion.div>
+  );
+}
+
+/** Ficha atacante durante un multi-salto: un overlay absoluto que se desliza
+ * de casilla en casilla (en vez de estar quieta hasta que se aplica el
+ * snapshot final), así el sonido de cada mordida coincide con el momento en
+ * que la ficha realmente aterriza en pantalla. La duración del deslizamiento
+ * (0.2s) tiene que calzar con HOP_MS en game.tsx. */
+function TravelingPieceOverlay({
+  square,
+  row,
+  col,
+  size,
+  flipped,
+  skin,
+}: {
+  square: Square;
+  row: number;
+  col: number;
+  size: number;
+  flipped: boolean;
+  skin: SkinDef;
+}) {
+  const color = getColor(square);
+  if (!color) return null;
+  const king = isKing(square);
+  const fill =
+    color === "red"
+      ? king
+        ? skin.palette.redKing
+        : skin.palette.red
+      : king
+        ? skin.palette.blackKing
+        : skin.palette.black;
+  const stroke =
+    color === "red" ? skin.palette.redStroke : skin.palette.blackStroke;
+  const visRow = flipped ? size - 1 - row : row;
+  const visCol = flipped ? size - 1 - col : col;
+  const pct = 100 / size;
+
+  return (
+    <motion.div
+      style={{
+        position: "absolute",
+        width: `${pct}%`,
+        height: `${pct}%`,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        pointerEvents: "none",
+        zIndex: 5,
+      }}
+      initial={false}
+      animate={{ top: `${visRow * pct}%`, left: `${visCol * pct}%`, opacity: 1 }}
+      exit={{
+        // Se desvanece en vez de desaparecer de golpe, para que el hand-off
+        // con la ficha "real" que aparece debajo (ver justLandedSquare) no
+        // se note como un parpadeo.
+        opacity: 0,
+        transition: { duration: 0.15, ease: "easeOut" },
+      }}
+      transition={{ duration: 0.2, ease: "easeInOut" }}
+    >
+      <div
+        className={`piece ${king ? "king" : ""}`}
+        style={
+          {
+            background: `radial-gradient(circle at 30% 30%, ${lighten(fill)} 0%, ${fill} 65%)`,
+            border: `3px solid ${stroke}`,
+          } as React.CSSProperties
+        }
+      >
+        {king && <Crown size="40%" color={skin.palette.kingMark} style={{ position: "absolute", top: "50%", left: "50%", transform: "translate(-50%, -50%)" }} />}
+      </div>
     </motion.div>
   );
 }

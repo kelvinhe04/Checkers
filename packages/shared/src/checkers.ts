@@ -300,6 +300,68 @@ export function applyMove(board: Board, move: Move): Board {
   return next;
 }
 
+// ---------- Reconstrucción visual de multi-saltos ----------
+
+/**
+ * Reconstruye las casillas de aterrizaje de un (multi)salto, en orden:
+ * [from, aterrizaje1, aterrizaje2, ..., to]. Válido porque en damas
+ * inglesas cada salto avanza exactamente 2 casillas en diagonal, saltando
+ * justo sobre la ficha capturada (sin "flying kings" de distancia libre).
+ */
+export function movePath(move: Move): Position[] {
+  const path: Position[] = [move.from];
+  let prev = move.from;
+  for (const cap of move.captures) {
+    const landing: Position = {
+      row: cap.row + (cap.row - prev.row),
+      col: cap.col + (cap.col - prev.col),
+    };
+    path.push(landing);
+    prev = landing;
+  }
+  const last = path[path.length - 1]!;
+  if (last.row !== move.to.row || last.col !== move.to.col) {
+    path.push(move.to);
+  }
+  return path;
+}
+
+/**
+ * Aplica un movimiento paso a paso: un tablero por cada salto del
+ * multi-captura (retirando la ficha comida justo al aterrizar), terminando
+ * en el mismo estado que `applyMove`. Útil para animar en la UI el camino
+ * exacto que tomó la jugada, en vez de mostrar el resultado de golpe.
+ * Jugadas sin captura devuelven un único tablero (el resultado final).
+ */
+export function applyMoveSteps(board: Board, move: Move): Board[] {
+  if (move.captures.length === 0) {
+    return [applyMove(board, move)];
+  }
+
+  const path = movePath(move);
+  const piece = getPiece(board, move.from.row, move.from.col);
+  const frames: Board[] = [];
+  let current: Square[][] = cloneBoard(board);
+
+  for (let i = 0; i < move.captures.length; i++) {
+    const prevPos = path[i]!;
+    const landing = path[i + 1]!;
+    const cap = move.captures[i]!;
+
+    const frame = current.map((row) => row.slice()) as Square[][];
+    frame[prevPos.row]![prevPos.col] = ".";
+    frame[cap.row]![cap.col] = ".";
+    const isLast = i === move.captures.length - 1;
+    frame[landing.row]![landing.col] =
+      isLast && move.promoted ? toKing(piece) : piece;
+
+    frames.push(frame);
+    current = frame;
+  }
+
+  return frames;
+}
+
 // ---------- Conteo y estado ----------
 
 export interface PieceCount {

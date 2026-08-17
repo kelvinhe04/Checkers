@@ -16,7 +16,7 @@ import { ConfirmModal } from "./ConfirmModal.js";
 import { ProfileModal } from "./ProfileModal.js";
 
 const LINKS = [
-  { to: "/", label: "Inicio" },
+  { to: "/home", label: "Inicio" },
   { to: "/play", label: "Jugar" },
   { to: "/ranking", label: "Ranking" },
   { to: "/profile", label: "Perfil" },

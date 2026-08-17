@@ -131,7 +131,7 @@ export const api = {
   },
 
   triggerAiTurn(id: string, getToken: GetToken) {
-    return request<{ snapshot: GameSnapshot }>(
+    return request<{ snapshot: GameSnapshot; move?: Move }>(
       `/api/games/${id}/ai-turn`,
       { method: "POST" },
       getToken,

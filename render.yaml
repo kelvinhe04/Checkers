@@ -1,0 +1,126 @@
+# =========================================================================
+# Render Blueprint — despliega los 3 servicios del monorepo.
+#
+#   checkers-ai-service   → Private Service (Docker), solo accesible desde
+#                            el backend dentro de la red privada de Render.
+#   checkers-backend      → Web Service (Docker), público, expone /api y /ws.
+#   checkers-frontend     → Static Site, build con Vite, servido por el CDN.
+#
+# MongoDB NO se despliega acá: Render no ofrece Mongo administrado, así que
+# se usa MongoDB Atlas (tier gratis M0) — ver el checklist de variables.
+#
+# Orden de deploy recomendado (por las dependencias circulares de URLs):
+#   1. checkers-ai-service
+#   2. checkers-backend      (con AI_SERVICE_URL apuntando al privado de arriba)
+#   3. checkers-frontend     (con VITE_BACKEND_URL = URL pública del backend)
+#   4. Volver a checkers-backend y setear FRONTEND_ORIGIN / STRIPE_SUCCESS_URL /
+#      STRIPE_CANCEL_URL con la URL real del frontend → redeploy manual.
+#
+# Validá este archivo en el dashboard de Render al conectar el repo (Blueprints
+# → New Blueprint Instance): si Render se queja de alguna clave del schema
+# (p.ej. `env:` vs `runtime:`, que Render fue migrando entre versiones), es un
+# ajuste de una línea — el resto de la estructura no cambia.
+# =========================================================================
+
+envVarGroups:
+  - name: checkers-shared
+    envVars:
+      # Mismo secreto en ai-service (lo valida) y backend (lo envía) — tiene
+      # que ser IDÉNTICO en ambos servicios, por eso va en el grupo compartido.
+      - key: AI_SERVICE_TOKEN
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_JWT_TEMPLATE
+        value: checkers-backend
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_PREMIUM
+        sync: false
+
+services:
+  # -----------------------------------------------------------------------
+  # AI service — privado, solo el backend le habla (red interna de Render).
+  # -----------------------------------------------------------------------
+  - type: pserv
+    name: checkers-ai-service
+    env: docker
+    region: oregon
+    plan: free
+    dockerfilePath: apps/ai-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: checkers-shared
+      - key: LOG_LEVEL
+        value: info
+      - key: SERVICE_ENV
+        value: production
+
+  # -----------------------------------------------------------------------
+  # Backend — público, expone /api/* y el WebSocket en /ws.
+  # -----------------------------------------------------------------------
+  - type: web
+    name: checkers-backend
+    env: docker
+    region: oregon
+    plan: free
+    dockerfilePath: apps/backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: checkers-shared
+      # URL interna del servicio privado de arriba (mismo nombre y puerto
+      # expuesto en su Dockerfile: EXPOSE 4100).
+      - key: AI_SERVICE_URL
+        value: http://checkers-ai-service:4100
+      # Atlas: mongodb+srv://usuario:password@cluster.mongodb.net/checkers
+      - key: MONGO_URL
+        sync: false
+      # PLACEHOLDER — actualizar con la URL real de checkers-frontend
+      # (paso 4 del orden de deploy de arriba) y hacer redeploy manual.
+      - key: FRONTEND_ORIGIN
+        value: https://checkers-frontend.onrender.com
+      - key: STRIPE_SUCCESS_URL
+        value: https://checkers-frontend.onrender.com/premium?status=success
+      - key: STRIPE_CANCEL_URL
+        value: https://checkers-frontend.onrender.com/premium?status=cancel
+      - key: LOG_LEVEL
+        value: info
+      - key: SERVICE_ENV
+        value: production
+
+  # -----------------------------------------------------------------------
+  # Frontend — sitio estático (Vite build), servido por el CDN de Render.
+  # -----------------------------------------------------------------------
+  - type: web
+    name: checkers-frontend
+    env: static
+    buildCommand: >-
+      corepack enable &&
+      corepack prepare pnpm@9.12.0 --activate &&
+      pnpm install --frozen-lockfile=false &&
+      pnpm --filter frontend build
+    staticPublishPath: apps/frontend/dist
+    envVars:
+      # PLACEHOLDER — actualizar con la URL real de checkers-backend (paso 3
+      # del orden de deploy de arriba) ANTES de este build, porque Vite
+      # incrusta estos valores en el bundle en tiempo de build, no en runtime.
+      - key: VITE_BACKEND_URL
+        value: https://checkers-backend.onrender.com
+      - key: VITE_BACKEND_WS_URL
+        value: wss://checkers-backend.onrender.com/ws
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_CLERK_JWT_TEMPLATE
+        value: checkers-backend
+    routes:
+      # Fallback de SPA: cualquier ruta que no sea un archivo estático real
+      # cae en index.html (TanStack Router maneja el resto client-side).
+      - type: rewrite
+        source: /*
+        destination: /index.html

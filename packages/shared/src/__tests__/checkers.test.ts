@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   applyMove,
+  applyMoveSteps,
   boardSize,
   computeStatus,
   countPieces,
@@ -8,6 +9,7 @@ import {
   getLegalMoves,
   isDarkSquare,
   isKing,
+  movePath,
   opponent,
   parseBoard,
   serializeBoard,
@@ -222,6 +224,52 @@ describe("getLegalMoves — captura múltiple", () => {
     expect(doubleJump).toBeDefined();
     expect(doubleJump!.from).toEqual({ row: 6, col: 1 });
     expect(doubleJump!.to).toEqual({ row: 2, col: 5 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// movePath / applyMoveSteps
+// ---------------------------------------------------------------------------
+
+describe("movePath / applyMoveSteps", () => {
+  it("reconstruye las 2 casillas de aterrizaje de una doble captura", () => {
+    const b = makeBoard([
+      "........",
+      "........",
+      "........",
+      "....b...",
+      "........",
+      "..b.....",
+      ".r......",
+      "........",
+    ]);
+    const moves = getLegalMoves(b, "red", { forceJumps: true, showMoves: true });
+    const doubleJump = moves.find((m) => m.captures.length === 2)!;
+
+    const path = movePath(doubleJump);
+    expect(path).toEqual([
+      { row: 6, col: 1 },
+      { row: 4, col: 3 },
+      { row: 2, col: 5 },
+    ]);
+
+    const frames = applyMoveSteps(b, doubleJump);
+    expect(frames.length).toBe(2);
+    // Primer salto: aterriza en (4,3), aún no llegó al destino final.
+    expect(frames[0]![4]![3]).toBe("r");
+    expect(frames[0]![5]![2]).toBe("."); // ficha comida
+    expect(frames[0]![3]![4]).toBe("b"); // la segunda víctima sigue viva
+    // Frame final coincide con applyMove.
+    expect(frames[1]).toEqual(applyMove(b, doubleJump));
+  });
+
+  it("una jugada sin captura devuelve un único frame igual a applyMove", () => {
+    const b = createInitialBoard(8);
+    const moves = getLegalMoves(b, "red");
+    const quiet = moves.find((m) => m.captures.length === 0)!;
+    const frames = applyMoveSteps(b, quiet);
+    expect(frames.length).toBe(1);
+    expect(frames[0]).toEqual(applyMove(b, quiet));
   });
 });
 

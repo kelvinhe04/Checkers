@@ -43,9 +43,9 @@ Monorepo del Proyecto 2 (ver `PRD.md`). Arquitectura de **microservicios** con *
 │   │   ├── tsconfig.json
 │   │   └── .env.example
 │   │
-│   └── ai-service/               Hono + Bun + A* (A-Star) Chess Engine
+│   └── ai-service/               Hono + Bun + Minimax + poda alfa-beta
 │       ├── src/
-  │       │   ├── engine/           Lógica de damas + algoritmo A* (3 niveles)
+  │       │   ├── engine/           Lógica de damas + algoritmo Minimax (3 niveles)
 │       │   ├── routes/           Hono route handlers (/move, /health)
 │       │   └── index.ts          Entry point (Hono app)
 │       ├── package.json
@@ -95,7 +95,7 @@ Monorepo del Proyecto 2 (ver `PRD.md`). Arquitectura de **microservicios** con *
 ### 🤖 Servicio de IA
 - **Framework:** Hono 4
 - **Runtime:** Bun ≥ 1.1
-- **Algoritmo:** A* (A-Star) con 3 niveles de dificultad
+- **Algoritmo:** Minimax con poda alfa-beta, 3 niveles de dificultad
 - **Validación:** Zod
 - **Logging:** Pino (JSON estructurado)
 - **Lenguaje:** TypeScript
@@ -293,7 +293,7 @@ docker compose up --build
 
 | Endpoint | Método | Request | Response | Descripción |
 |----------|--------|---------|----------|-------------|
-| `/move` | POST | Ver esquema abajo | Ver esquema abajo | Calcula la mejor jugada (A*) |
+| `/move` | POST | Ver esquema abajo | Ver esquema abajo | Calcula la mejor jugada (Minimax) |
 | `/health` | GET | — | `{ status: "ok" }` | Health check |
 
 **Request `/move`:**
@@ -308,7 +308,7 @@ docker compose up --build
 
 - `board`: array de arrays de strings `"."`, `"r"` (peón rojo), `"R"` (dama roja), `"b"` (peón negro), `"B"` (dama negra). Tamaño 8×8, 10×10 o 12×12.
 - `turn`: color que mueve.
-- `difficulty`: nivel de la IA (afecta profundidad A* y heurística).
+- `difficulty`: nivel de la IA (afecta profundidad del Minimax y heurística).
 - `options`: reglas opcionales (por defecto `forceJumps: true`).
 
 **Response `/move`:**
@@ -327,12 +327,12 @@ docker compose up --build
 }
 ```
 
-## Cómo se invoca el microservicio A*
+## Cómo se invoca el microservicio de IA (Minimax)
 
 El backend llama al microservicio IA durante el turno de la computadora:
 
 ```
-Frontend → POST /api/games/:id/move → Backend → POST /move → AI Service (A*)
+Frontend → POST /api/games/:id/move → Backend → POST /move → AI Service (Minimax)
                                                               ↓
 Frontend ← WebSocket actualiza tablero ← Backend ← { move, boardAfter }
 ```
@@ -461,10 +461,10 @@ curl http://localhost:4100/health    # AI Service
 
 ## Limitaciones conocidas
 
-- **A\* en juegos adversariales:** A* no es el algoritmo óptimo para juegos de suma cero — minimax con poda alpha-beta sería más eficiente. Se usa A* por requerimiento de la rúbrica. El límite de `MAX_NODES = 50 000` evita tiempos de cómputo excesivos pero puede truncar la búsqueda antes de alcanzar la profundidad máxima en posiciones muy abiertas.
-- **Tableros 10×10 y 12×12:** la UI y el backend soportan múltiples tamaños, pero la demo principal es 8×8. La profundidad del A* se reduce automáticamente en tableros más grandes para no exceder el tiempo de respuesta.
+- **Minimax con poda alfa-beta:** algoritmo estándar para juegos adversariales de suma cero — en cada turno alterna nodos MAX (IA) y MIN (rival) y retropropaga el peor caso desde las hojas, a diferencia de A* (pensado para un solo agente buscando el camino más corto). El límite de `MAX_NODES = 200 000` evita tiempos de cómputo excesivos pero puede truncar la búsqueda antes de alcanzar la profundidad máxima en posiciones muy abiertas.
+- **Tableros 10×10 y 12×12:** la UI y el backend soportan múltiples tamaños, pero la demo principal es 8×8. La profundidad del Minimax se reduce automáticamente en tableros más grandes para no exceder el tiempo de respuesta.
 - **Webhooks Stripe en local:** requiere Stripe CLI (`stripe listen`) corriendo en paralelo; sin él, el estado premium no se actualiza hasta usar `/api/billing/sync`.
-- **Tests de integración:** no se incluyen tests E2E con Playwright ni tests de las rutas del backend. Los tests cubren el motor de reglas (`packages/shared`) y el algoritmo A* (`apps/ai-service`).
+- **Tests de integración:** no se incluyen tests E2E con Playwright ni tests de las rutas del backend. Los tests cubren el motor de reglas (`packages/shared`) y el algoritmo Minimax (`apps/ai-service`).
 - **Empate no implementado:** el juego detecta victoria pero no empate por repetición de posición ni por regla de los 40 movimientos.
 - **Sin IA cooperativa:** si el jugador humano no tiene movimientos, el backend reporta derrota; no existe lógica de oferta de tablas.
 

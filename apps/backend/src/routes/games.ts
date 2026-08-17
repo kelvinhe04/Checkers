@@ -139,11 +139,11 @@ gamesRouter.post("/:id/ai-turn", async (c) => {
   const log = c.get("log");
   const correlationId = c.get("correlationId");
   try {
-    const snap = await triggerAiTurn(c.req.param("id"), {
+    const result = await triggerAiTurn(c.req.param("id"), {
       correlationId,
       log,
     });
-    return c.json({ snapshot: snap });
+    return c.json(result);
   } catch (err) {
     if (err instanceof GameError) {
       return c.json(

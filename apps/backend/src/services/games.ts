@@ -384,16 +384,41 @@ export async function batchDeleteGames(
   );
 }
 
+export interface TriggerAiTurnResult {
+  snapshot: GameSnapshot;
+  move?: Move;
+}
+
 export async function triggerAiTurn(
   gameId: string,
   ctx: AiTurnCtx,
-): Promise<GameSnapshot> {
-  const { games } = collections();
+): Promise<TriggerAiTurnResult> {
+  const { games, moves } = collections();
   const doc = await games.findOne({ gameId });
   if (!doc) throw new GameError("game_not_found", 404);
-  const snap = toSnapshot(doc);
-  if (snap.currentTurn !== snap.aiColor) return snap;
-  return playAiTurnIfNeeded(snap, ctx);
+  const before = toSnapshot(doc);
+  if (before.currentTurn !== before.aiColor) return { snapshot: before };
+
+  const snapshot = await playAiTurnIfNeeded(before, ctx);
+
+  // Recuperamos la jugada recién insertada para devolverla junto al snapshot
+  // (misma técnica que playerMove usa para `aiMove`): la UI la necesita para
+  // animar el camino exacto de un multi-salto, no solo el resultado final.
+  const lastAiMoveDocs = await moves
+    .find({ gameId: snapshot.id, byColor: snapshot.aiColor })
+    .sort({ ply: -1 })
+    .limit(1)
+    .toArray();
+  const lastAiMoveDoc = lastAiMoveDocs[0];
+  const move: Move | undefined = lastAiMoveDoc
+    ? {
+        from: lastAiMoveDoc.from,
+        to: lastAiMoveDoc.to,
+        captures: lastAiMoveDoc.capturedPieces,
+      }
+    : undefined;
+
+  return { snapshot, move };
 }
 
 export class GameError extends Error {

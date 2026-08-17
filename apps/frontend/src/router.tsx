@@ -8,8 +8,10 @@ import {
   createRouter,
   Outlet,
   redirect,
+  useRouterState,
 } from "@tanstack/react-router";
 import { Nav } from "./components/Nav.js";
+import { LandingPage } from "./routes/landing.js";
 import { HomePage } from "./routes/home.js";
 import { PlayPage } from "./routes/play.js";
 import { ProfilePage } from "./routes/profile.js";
@@ -17,20 +19,34 @@ import { RankingPage } from "./routes/ranking.js";
 import { PremiumPage } from "./routes/premium.js";
 import { GamePage } from "./routes/game.js";
 
-const rootRoute = createRootRoute({
-  component: () => (
+// La landing ("/") es una pantalla de entrada a pantalla completa, sin nav
+// ni nada más. El resto de las rutas viven dentro del shell con Nav.
+function RootLayout() {
+  const path = useRouterState({ select: (s) => s.location.pathname });
+  if (path === "/") return <Outlet />;
+  return (
     <div className="app-shell">
       <Nav />
       <main className="main">
         <Outlet />
       </main>
     </div>
-  ),
+  );
+}
+
+const rootRoute = createRootRoute({
+  component: RootLayout,
 });
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
+  component: LandingPage,
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/home",
   component: HomePage,
 });
 
@@ -66,6 +82,7 @@ const premiumRoute = createRoute({
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
+  homeRoute,
   playRoute,
   gameRoute,
   rankingRoute,

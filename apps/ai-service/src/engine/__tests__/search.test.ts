@@ -6,7 +6,7 @@ import {
   type Move,
 } from "@checkers/shared";
 import { decideMove } from "../decide.js";
-import { aStarSearch } from "../search.js";
+import { minimaxSearch } from "../search.js";
 
 function hasMove(legal: Move[], target: Move): boolean {
   return legal.some(
@@ -24,10 +24,10 @@ function emptyBoard(size: number): Board {
   ) as unknown as Board;
 }
 
-describe("aStarSearch", () => {
+describe("minimaxSearch", () => {
   it("devuelve un movimiento legal desde el tablero inicial", () => {
     const board = createInitialBoard(8);
-    const result = aStarSearch({
+    const result = minimaxSearch({
       board,
       turn: "red",
       depth: 2,
@@ -42,7 +42,7 @@ describe("aStarSearch", () => {
 
   it("no lanza error con tablero válido y profundidad alta", () => {
     const board = createInitialBoard(8);
-    const result = aStarSearch({
+    const result = minimaxSearch({
       board,
       turn: "black",
       depth: 6,
@@ -56,7 +56,7 @@ describe("aStarSearch", () => {
   it("lanza error si no hay movimientos legales", () => {
     const board = emptyBoard(8);
     expect(() =>
-      aStarSearch({ board, turn: "red", depth: 4, profile: "rich" }),
+      minimaxSearch({ board, turn: "red", depth: 4, profile: "rich" }),
     ).toThrow("no_legal_moves");
   });
 });

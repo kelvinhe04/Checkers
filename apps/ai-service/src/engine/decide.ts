@@ -22,7 +22,7 @@ import {
   opponent,
 } from "@checkers/shared";
 import { evaluate, type HeuristicProfile } from "./heuristic.js";
-import { aStarSearch } from "./search.js";
+import { minimaxSearch } from "./search.js";
 
 interface DifficultyConfig {
   depth: number;
@@ -103,8 +103,8 @@ export function decideMove(
     cfg.depth = Math.min(cfg.depth + 3, 10);
   }
 
-  // A* siempre se usa — nunca se salta el algoritmo de búsqueda.
-  const result = aStarSearch({
+  // Minimax con poda alfa-beta — siempre se usa, nunca se salta la búsqueda.
+  const result = minimaxSearch({
     board,
     turn,
     depth: cfg.depth,

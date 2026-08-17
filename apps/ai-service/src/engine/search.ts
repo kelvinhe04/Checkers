@@ -1,20 +1,15 @@
 // =========================================================================
-// Búsqueda A* para juegos de adversarios (Damas).
+// Búsqueda Minimax con poda alfa-beta para juegos de adversarios (Damas).
 //
-// En cada nivel del árbol alternamos entre MAX (turno de la IA) y MIN
-// (turno del oponente). La IA busca maximizar su evaluación; el oponente
-// busca minimizarla. El A* guía la exploración con un heap ordenado por
-// f(n) = g(n) + h(n), donde:
-//
-//   g(n) = profundidad del nodo
-//   h(n) = heurística adaptada al turno:
-//          MAX (IA)    → h = H_OFFSET - evaluate(board)  [menor = mejor]
-//          MIN (rival) → h = H_OFFSET + evaluate(board)  [menor = peor para IA]
-//
-// Se usa un closed set para evitar re-expandir estados duplicados.
-//
-// Parada: profundidad máxima alcanzada, límite de nodos (MAX_NODES) o
-//         fin de partida en la rama.
+// Damas es un juego de suma cero con información perfecta: en cada turno
+// un jugador (MAX, la IA) intenta maximizar la evaluación del tablero y el
+// otro (MIN, el rival) intenta minimizarla. Minimax es el algoritmo
+// estándar para este tipo de juegos porque, a diferencia de A* (pensado
+// para encontrar el camino más corto/barato en un grafo con UN solo
+// agente), retropropaga el peor caso desde las hojas hasta la raíz: la IA
+// solo confía en una jugada si sigue siendo buena incluso asumiendo que el
+// rival responde óptimamente. La poda alfa-beta descarta ramas que no
+// pueden cambiar la decisión final, sin alterar el resultado.
 // =========================================================================
 
 import {
@@ -25,7 +20,6 @@ import {
   applyMove,
   getLegalMoves,
   opponent,
-  serializeBoard,
 } from "@checkers/shared";
 import { evaluate, type HeuristicProfile } from "./heuristic.js";
 
@@ -43,180 +37,93 @@ interface SearchParams {
   options?: GameOptions;
 }
 
-// Nodo en el árbol de búsqueda A*.
-interface AStarNode {
-  board: Board;
-  turn: PieceColor;
-  nodeDepth: number;
-  g: number;
-  h: number;
-  f: number;
-  firstMove: Move;
-  score: number;        // evaluación desde la perspectiva de la IA
-  isMax: boolean;     // true = turno de la IA (MAX), false = turno del oponente (MIN)
-}
+// Puntuación de victoria/derrota, ajustada por profundidad para preferir
+// el mate más rápido (o retrasar la derrota lo más posible).
+const WIN_SCORE = 100_000;
 
-// -------------------------------------------------------------------------
-// Min-heap genérico ordenado por f.
-// -------------------------------------------------------------------------
-class MinHeap {
-  private data: AStarNode[] = [];
+// Límite de nodos explorados: si una rama profunda se dispara (tableros
+// grandes, muchas capturas encadenadas), cortamos y evaluamos como si
+// fuera el horizonte, en vez de colgar el cómputo.
+const MAX_NODES = 200_000;
 
-  push(node: AStarNode): void {
-    this.data.push(node);
-    this._bubbleUp(this.data.length - 1);
-  }
-
-  pop(): AStarNode | undefined {
-    if (this.data.length === 0) return undefined;
-    const top = this.data[0]!;
-    const last = this.data.pop()!;
-    if (this.data.length > 0) {
-      this.data[0] = last;
-      this._sinkDown(0);
-    }
-    return top;
-  }
-
-  get size(): number {
-    return this.data.length;
-  }
-
-  private _bubbleUp(i: number): void {
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (this.data[i]!.f < this.data[parent]!.f) {
-        [this.data[i], this.data[parent]] = [this.data[parent]!, this.data[i]!];
-        i = parent;
-      } else {
-        break;
-      }
-    }
-  }
-
-  private _sinkDown(i: number): void {
-    const n = this.data.length;
-    for (;;) {
-      let smallest = i;
-      const l = (i << 1) + 1;
-      const r = l + 1;
-      if (l < n && this.data[l]!.f < this.data[smallest]!.f) smallest = l;
-      if (r < n && this.data[r]!.f < this.data[smallest]!.f) smallest = r;
-      if (smallest === i) break;
-      [this.data[i], this.data[smallest]] = [this.data[smallest]!, this.data[i]!];
-      i = smallest;
-    }
-  }
-}
-
-// Desplazamiento que garantiza h ≥ 0 para cualquier evaluación razonable.
-const H_OFFSET = 200_000;
-
-// Límite de nodos explorados para controlar el tiempo de cómputo.
-const MAX_NODES = 50_000;
-
-// -------------------------------------------------------------------------
-// Función principal A*: devuelve el mejor movimiento encontrado.
-// -------------------------------------------------------------------------
-export function aStarSearch({
+export function minimaxSearch({
   board,
   turn,
   depth,
   profile,
   options,
 }: SearchParams): SearchResult {
-  const moves = getLegalMoves(board, turn, options);
-  if (moves.length === 0) throw new Error("no_legal_moves");
+  const rootMoves = getLegalMoves(board, turn, options);
+  if (rootMoves.length === 0) throw new Error("no_legal_moves");
 
-  // Ordenar capturas primero para una inicialización más informada.
-  moves.sort((a, b) => b.captures.length - a.captures.length);
+  // Ordenar capturas primero mejora mucho la poda alfa-beta.
+  rootMoves.sort((a, b) => b.captures.length - a.captures.length);
 
-  const perspective = turn; // color de la IA
-  let bestMove: Move = moves[0]!;
+  const perspective = turn; // color de la IA: MAX
+  let nodes = 0;
+
+  function search(
+    b: Board,
+    t: PieceColor,
+    d: number,
+    alpha: number,
+    beta: number,
+  ): number {
+    nodes++;
+
+    const legal = getLegalMoves(b, t, options);
+
+    // Sin movimientos → quien mueve pierde. Restar/sumar `d` favorece
+    // ganar rápido y perder tarde.
+    if (legal.length === 0) {
+      return t === perspective ? -WIN_SCORE - d : WIN_SCORE + d;
+    }
+
+    if (d <= 0 || nodes >= MAX_NODES) {
+      return evaluate(b, perspective, profile, options);
+    }
+
+    legal.sort((a, c) => c.captures.length - a.captures.length);
+
+    if (t === perspective) {
+      // Nodo MAX.
+      let best = -Infinity;
+      for (const m of legal) {
+        const nb = applyMove(b, m);
+        const val = search(nb, opponent(t), d - 1, alpha, beta);
+        if (val > best) best = val;
+        if (val > alpha) alpha = val;
+        if (alpha >= beta) break; // poda beta
+      }
+      return best;
+    }
+
+    // Nodo MIN.
+    let best = Infinity;
+    for (const m of legal) {
+      const nb = applyMove(b, m);
+      const val = search(nb, opponent(t), d - 1, alpha, beta);
+      if (val < best) best = val;
+      if (val < beta) beta = val;
+      if (alpha >= beta) break; // poda alfa
+    }
+    return best;
+  }
+
+  let bestMove: Move = rootMoves[0]!;
   let bestScore = -Infinity;
-  let totalNodes = 0;
+  let alpha = -Infinity;
+  const beta = Infinity;
 
-  const openSet = new MinHeap();
-  const closedSet = new Set<string>();
-
-  // Insertar un nodo por cada movimiento legal desde la raíz.
-  for (const m of moves) {
+  for (const m of rootMoves) {
     const nb = applyMove(board, m);
-    const boardKey = serializeBoard(nb);
-    if (closedSet.has(boardKey)) continue;
-    closedSet.add(boardKey);
-
-    const score = evaluate(nb, perspective, profile, options);
-    const isMax = opponent(turn) === perspective; // después de este movimiento, le toca al oponente
-    const g = 1;
-    const h = isMax ? H_OFFSET - score : H_OFFSET + score;
-    openSet.push({
-      board: nb,
-      turn: opponent(turn),
-      nodeDepth: 1,
-      g,
-      h,
-      f: g + h,
-      firstMove: m,
-      score,
-      isMax,
-    });
-    totalNodes++;
+    const score = search(nb, opponent(turn), depth - 1, alpha, beta);
+    if (score > bestScore) {
+      bestScore = score;
+      bestMove = m;
+    }
+    if (score > alpha) alpha = score;
   }
 
-  while (openSet.size > 0 && totalNodes < MAX_NODES) {
-    const node = openSet.pop()!;
-
-    // Nodo terminal por profundidad.
-    if (node.nodeDepth >= depth) {
-      if (node.score > bestScore) {
-        bestScore = node.score;
-        bestMove = node.firstMove;
-      }
-      continue;
-    }
-
-    const nextMoves = getLegalMoves(node.board, node.turn, options);
-
-    // Fin de partida en esta rama.
-    if (nextMoves.length === 0) {
-      const termScore =
-        node.turn === perspective
-          ? -90_000 - node.nodeDepth
-          : 90_000 + node.nodeDepth;
-      if (termScore > bestScore) {
-        bestScore = termScore;
-        bestMove = node.firstMove;
-      }
-      continue;
-    }
-
-    nextMoves.sort((a, b) => b.captures.length - a.captures.length);
-
-    for (const m of nextMoves) {
-      const nb = applyMove(node.board, m);
-      const boardKey = serializeBoard(nb);
-      if (closedSet.has(boardKey)) continue;
-      closedSet.add(boardKey);
-
-      const score = evaluate(nb, perspective, profile, options);
-      const childIsMax = opponent(node.turn) === perspective;
-      const g = node.g + 1;
-      const h = childIsMax ? H_OFFSET - score : H_OFFSET + score;
-      openSet.push({
-        board: nb,
-        turn: opponent(node.turn),
-        nodeDepth: node.nodeDepth + 1,
-        g,
-        h,
-        f: g + h,
-        firstMove: node.firstMove,
-        score,
-        isMax: childIsMax,
-      });
-      totalNodes++;
-    }
-  }
-
-  return { move: bestMove, score: bestScore, nodes: totalNodes };
+  return { move: bestMove, score: bestScore, nodes };
 }
