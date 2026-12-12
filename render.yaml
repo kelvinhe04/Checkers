@@ -53,7 +53,6 @@ services:
     plan: free
     dockerfilePath: apps/ai-service/Dockerfile
     dockerContext: .
-    healthCheckPath: /health
     envVars:
       - fromGroup: checkers-shared
       - key: LOG_LEVEL
