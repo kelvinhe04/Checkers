@@ -13,7 +13,7 @@ function required(key: string): string {
 }
 
 export const config = {
-  port: Number(process.env.BACKEND_PORT ?? 4000),
+  port: Number(process.env.PORT ?? process.env.BACKEND_PORT ?? 4000),
   serviceEnv: process.env.SERVICE_ENV ?? "development",
   logLevel: process.env.LOG_LEVEL ?? "info",
   frontendOrigin: process.env.FRONTEND_ORIGIN ?? "http://localhost:5173",

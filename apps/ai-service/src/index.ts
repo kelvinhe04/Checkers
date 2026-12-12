@@ -16,7 +16,7 @@ app.onError((err, c) => {
   return c.json({ error: "internal_error" }, 500);
 });
 
-const port = Number(process.env.AI_PORT ?? 4100);
+const port = Number(process.env.PORT ?? process.env.AI_PORT ?? 4100);
 
 logger.info({ port }, "ai-service listening");
 
